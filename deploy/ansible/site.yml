@@ -1,0 +1,14 @@
+---
+# Весь парк за один прогон.
+#
+#   ansible-playbook -i inventory.example.yml site.yml
+#
+# Порядок важен: агенты поднимаются первыми, иначе первый же раунд наблюдения
+# упрётся в тишину и запишет вердикт error на путь, который на самом деле
+# просто ещё не с кем измерить.
+
+- name: Импорт агентов
+  ansible.builtin.import_playbook: agents.yml
+
+- name: Импорт наблюдения
+  ansible.builtin.import_playbook: probes.yml

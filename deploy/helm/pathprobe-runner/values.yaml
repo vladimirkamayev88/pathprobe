@@ -1,0 +1,101 @@
+image:
+  repository: ghcr.io/vladimirkamayev88/pathprobe
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+schedule: "*/15 * * * *"
+timeZone: ""            # IANA-имя, например Europe/Moscow. Нужен Kubernetes 1.27+
+concurrencyPolicy: Forbid
+successfulJobsHistoryLimit: 3
+failedJobsHistoryLimit: 5
+startingDeadlineSeconds: 120
+# Прогон должен уместиться в интервал расписания с запасом: throughput и
+# stability работают ровно столько, сколько указано в window, и ещё несколько
+# секунд тратят на остальные проверки.
+activeDeadlineSeconds: 600
+
+# Каждая цель это отдельный CronJob. Так вердикт по одному маршруту не
+# смешивается с вердиктом по другому, а расписание можно развести, чтобы два
+# throughput не стартовали в одну минуту с одного узла.
+targets:
+  - name: nl-01
+    target: nl-01.example.net:8471
+    checks: tcp,tls,mtu,stability
+    tlsPort: 8472
+    controlSNI: example.com
+    sni: []
+    window: 20s
+    samples: 10
+    via: ""
+    extraArgs: []
+    # Переопределяет schedule верхнего уровня, если задано.
+    schedule: ""
+
+token:
+  value: ""
+  existingSecret: ""
+  key: token
+
+# Вердикт уезжает в код возврата, код возврата уезжает в статус Job.
+#
+# failOnSeverity: degraded превращает любую деградацию в упавший Job, и на это можно
+# алертить штатным kube_job_status_failed из kube-state-metrics, без единой
+# новой метрики. Цена: в истории неймспейса копятся failed-джобы, и человеку,
+# который на них смотрит, надо объяснить, что это диагноз пути, а не поломка
+# приложения.
+#
+# false отключает поведение: Job всегда завершается успешно, а вердикт
+# остаётся только в JSON на stdout. Тогда источником алертов работает Loki.
+#
+# Допустимые значения: degraded, impaired, blocked, error или false.
+failOnSeverity: impaired
+
+output:
+  # JSON на stdout читается Promtail и уходит в Loki как есть. Отдельный
+  # экспортер для этого не нужен: тело записи уже структурировано.
+  format: json
+  # Дополнительно печатать таблицу для человека в тех же логах.
+  alsoTable: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountToken: false
+
+# Проверка mtu меряет путь до сетевого стека пода, а не до узла. Через CNI с
+# оверлеем (VXLAN, IPIP) она увидит MTU оверлея, и это правильный ответ на
+# вопрос "что доедет до приложения в этом кластере", но не ответ на вопрос
+# "что доедет до узла". Для второго нужен hostNetwork.
+hostNetwork: false
+dnsPolicy: ""
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

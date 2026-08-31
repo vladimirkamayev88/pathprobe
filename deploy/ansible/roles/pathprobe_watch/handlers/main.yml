@@ -1,0 +1,7 @@
+---
+- name: Перезапустить наблюдение pathprobe
+  ansible.builtin.systemd:
+    name: pathprobe-watch
+    state: restarted
+    daemon_reload: true
+  listen: Перезапустить наблюдение pathprobe

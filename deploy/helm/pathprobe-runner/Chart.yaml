@@ -1,0 +1,17 @@
+apiVersion: v2
+name: pathprobe-runner
+description: Периодический прогон проверок пути из кластера с вердиктом в коде возврата Job.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/vladimirkamayev88/pathprobe
+sources:
+  - https://github.com/vladimirkamayev88/pathprobe
+keywords:
+  - networking
+  - diagnostics
+  - cronjob
+  - observability
+maintainers:
+  - name: Vladimir Kamaev
+    url: https://github.com/vladimirkamayev88

@@ -1,0 +1,36 @@
+Раннер {{ include "pathprobe-runner.fullname" . }} установлен в неймспейс {{ .Release.Namespace }}.
+
+Целей: {{ len .Values.targets }}, расписание по умолчанию {{ .Values.schedule | quote }}.
+
+{{- if not .Values.targets }}
+
+ЦЕЛЕЙ НЕ ЗАДАНО: ни одного CronJob не создано. Задать targets в values.
+{{- else }}
+
+Не ждать первого срабатывания, прогнать вручную:
+
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ printf "%s-%s" (include "pathprobe-runner.fullname" .) (first .Values.targets).name | trunc 52 | trimSuffix "-" }} pathprobe-manual
+  kubectl -n {{ .Release.Namespace }} logs -l pathprobe.io/target={{ (first .Values.targets).name }} --tail=-1
+{{- end }}
+
+{{ if .Values.failOnSeverity }}
+Вердикт {{ .Values.failOnSeverity }} и выше завершает Job ненулевым кодом. Алертить на это
+можно штатной метрикой kube-state-metrics, новых экспортеров не нужно:
+
+  kube_job_status_failed{namespace="{{ .Release.Namespace }}", job_name=~"{{ include "pathprobe-runner.fullname" . }}.*"} > 0
+
+Учесть при разборе: упавший Job тут означает диагноз пути, а не поломку
+приложения. Человеку, который дежурит, это надо сказать заранее, иначе первый
+же impaired будет отработан как инцидент раннера.
+{{- else }}
+failOnSeverity выключен: Job всегда завершается успешно, вердикт остаётся
+только в JSON на stdout. Источником алертов в этой конфигурации работает Loki,
+запрос есть в docs/DEPLOY.md.
+{{- end }}
+{{- if not .Values.hostNetwork }}
+
+hostNetwork выключен, поэтому проверка mtu меряет путь до сетевого стека пода.
+Через CNI с оверлеем (VXLAN, IPIP) она увидит MTU оверлея. Это верный ответ на
+вопрос "что доедет до приложения в этом кластере" и неверный на вопрос "что
+доедет до узла".
+{{- end }}

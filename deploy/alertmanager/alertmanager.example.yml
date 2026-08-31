@@ -1,0 +1,79 @@
+# Маршрутизация алертов pathprobe. Фрагмент для вставки в существующую
+# конфигурацию Alertmanager, а не самостоятельный файл.
+#
+# Смысл разделения: PathBlocked это инцидент, его будят ночью. Остальное это
+# состояние пути, которое надо посмотреть утром. Одинаковая доставка для того и
+# другого приводит к тому, что через неделю не реагируют ни на что.
+
+route:
+  group_by: ['alertname', 'label']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h
+  receiver: default
+
+  routes:
+    - matchers:
+        - alertname =~ "Path.*"
+        - severity = "critical"
+      receiver: pathprobe-page
+      # Путь либо непригоден, либо нет. Сгруппировать по маршруту и не
+      # дробить: пять проверок одного маршрута это один инцидент.
+      group_by: ['label']
+      group_wait: 1m
+      repeat_interval: 2h
+
+    - matchers:
+        - alertname =~ "Path.*"
+      receiver: pathprobe-review
+      group_by: ['label', 'alertname']
+      # Деградация пути это не то, из-за чего стоит будить. Она копится
+      # часами и до утра останется такой же.
+      group_wait: 5m
+      repeat_interval: 24h
+
+inhibit_rules:
+  # Если маршрут целиком непригоден, отдельные жалобы на MTU, скорость и
+  # baseline это следствия. Слать их вместе с основным алертом значит
+  # заставлять дежурного руками отделять причину от симптомов.
+  - source_matchers:
+      - alertname = "PathBlocked"
+    target_matchers:
+      - alertname =~ "Path(MTUBlackhole|RateLimited|DriftFromBaseline)"
+    equal: ['label']
+
+  # Неоценённый маршрут не может одновременно давать осмысленные жалобы на
+  # свои метрики: измерения за этот раунд просто нет.
+  - source_matchers:
+      - alertname = "PathNotAssessed"
+    target_matchers:
+      - alertname =~ "Path(MTUBlackhole|RateLimited|DriftFromBaseline)"
+    equal: ['label']
+
+receivers:
+  - name: default
+
+  - name: pathprobe-page
+    # Подставить свой канал. Ссылка на ранбук идёт в теле сообщения, потому
+    # что читать алерт будут в три ночи и искать документацию тогда некогда.
+    telegram_configs:
+      - bot_token_file: /etc/alertmanager/telegram_token
+        chat_id: -1000000000000
+        parse_mode: HTML
+        message: |
+          <b>{{ .CommonLabels.alertname }}</b> {{ .CommonLabels.label }}
+          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ end }}
+          Ранбук: https://github.com/vladimirkamayev88/pathprobe/blob/main/docs/RUNBOOKS.md
+
+  - name: pathprobe-review
+    telegram_configs:
+      - bot_token_file: /etc/alertmanager/telegram_token
+        chat_id: -1000000000000
+        send_resolved: false
+        parse_mode: HTML
+        message: |
+          <b>{{ .CommonLabels.alertname }}</b> {{ .CommonLabels.label }}
+          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ end }}

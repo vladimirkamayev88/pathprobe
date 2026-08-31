@@ -1,0 +1,72 @@
+---
+# Раннер не требует привилегий, поэтому получает обычного системного
+# пользователя, а не root и не DynamicUser: ему нужно писать baseline между
+# запусками, а DynamicUser каждый раз получает новый uid.
+- name: Создать системного пользователя
+  ansible.builtin.user:
+    name: "{{ pathprobe_watch_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ pathprobe_watch_state_dir }}"
+    create_home: false
+
+- name: Создать каталог состояния
+  ansible.builtin.file:
+    path: "{{ pathprobe_watch_state_dir }}"
+    state: directory
+    owner: "{{ pathprobe_watch_user }}"
+    group: "{{ pathprobe_watch_user }}"
+    mode: "0750"
+
+# Каталог textfile принадлежит node_exporter, но писать в него должен раннер.
+# Права 0755 тут осознанные: файл с метриками читает скрейпер.
+- name: Создать каталог textfile-коллектора
+  ansible.builtin.file:
+    path: "{{ pathprobe_watch_textfile_dir }}"
+    state: directory
+    owner: "{{ pathprobe_watch_user }}"
+    group: "{{ pathprobe_watch_user }}"
+    mode: "0755"
+
+- name: Проверить, что список целей не пуст
+  ansible.builtin.assert:
+    that: pathprobe_watch_targets | length > 0
+    fail_msg: >-
+      pathprobe_watch_targets пуст: раннер запустится и не будет мерять ничего.
+      Задать цели в group_vars или в инвентаре.
+
+- name: Положить токен раннера
+  ansible.builtin.copy:
+    content: "{{ pathprobe_watch_token }}\n"
+    dest: "{{ pathprobe_watch_token_file }}"
+    owner: "{{ pathprobe_watch_user }}"
+    group: "{{ pathprobe_watch_user }}"
+    mode: "0600"
+  no_log: true
+  when: pathprobe_watch_token | length > 0
+  notify: Перезапустить наблюдение pathprobe
+
+- name: Сгенерировать конфигурацию наблюдения
+  ansible.builtin.template:
+    src: watch.json.j2
+    dest: "{{ pathprobe_conf_dir }}/watch.json"
+    owner: root
+    group: "{{ pathprobe_watch_user }}"
+    mode: "0640"
+  notify: Перезапустить наблюдение pathprobe
+
+- name: Установить юнит наблюдения
+  ansible.builtin.template:
+    src: pathprobe-watch.service.j2
+    dest: /etc/systemd/system/pathprobe-watch.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить наблюдение pathprobe
+
+- name: Включить и запустить наблюдение
+  ansible.builtin.systemd:
+    name: pathprobe-watch
+    state: started
+    enabled: true
+    daemon_reload: true

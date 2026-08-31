@@ -1,0 +1,26 @@
+---
+pathprobe_watch_user: pathprobe
+pathprobe_watch_state_dir: /var/lib/pathprobe
+pathprobe_watch_textfile_dir: /var/lib/node_exporter/textfile
+pathprobe_watch_interval: "5m"
+
+# Токен раннера. Должен совпадать с токеном агента на той стороне; хранить
+# в ansible-vault, а не в открытом инвентаре.
+pathprobe_watch_token: ""
+pathprobe_watch_token_file: "{{ pathprobe_conf_dir }}/token"
+
+# Общие параметры для всех целей. Переопределяются на уровне цели.
+pathprobe_watch_defaults:
+  token_file: "{{ pathprobe_conf_dir }}/token"
+  checks: "tcp,tls,stability"
+  window: "30s"
+  samples: 10
+
+# Список маршрутов, которые меряет этот узел.
+pathprobe_watch_targets: []
+#   - label: msk-to-nl-direct
+#     target: nl-01.example.net:8471
+#     checks: "tcp,tls,mtu,throughput,stability"
+#     tls_port: 8472
+#     control_sni: example.com
+#     baseline: /var/lib/pathprobe/msk-to-nl-direct.json

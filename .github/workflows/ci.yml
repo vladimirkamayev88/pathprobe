@@ -1,0 +1,164 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          check-latest: true
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt-clean:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: vet
+        run: go vet ./...
+
+      - name: test
+        run: go test -race ./...
+
+      - name: build
+        run: make build
+
+      # Количество зависимостей это утверждение, которое делает README, поэтому
+      # CI его проверяет, а не верит на слово. Пул-реквест, добавляющий импорт
+      # вне стандартной библиотеки, обязан осознанно поменять и эту проверку.
+      - name: no external dependencies
+        run: |
+          if grep -q '^require' go.mod; then
+            echo "в go.mod появился блок require; утверждение README про stdlib-only больше не верно"
+            exit 1
+          fi
+          if [ -f go.sum ]; then
+            echo "появился go.sum, см. выше"
+            exit 1
+          fi
+
+      # docs/CODES.md генерируется из реестра кодов. Перегенерация здесь
+      # означает, что задокументированный смысл кода не может разойтись с тем,
+      # который печатает бинарь.
+      - name: generated docs are current
+        run: |
+          ./bin/pathprobe codes --format md > /tmp/CODES.md
+          if ! diff -u docs/CODES.md /tmp/CODES.md; then
+            echo "docs/CODES.md устарел; выполнить: ./bin/pathprobe codes --format md > docs/CODES.md"
+            exit 1
+          fi
+
+      # В документации используются только короткие дефисы. Правило проверяется
+      # машиной, потому что правило, которое проверяет только человек, живёт до
+      # первого невнимательного коммита.
+      - name: no long dashes in docs
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          bad = {'—': 'em dash', '–': 'en dash', '−': 'minus sign'}
+          found = False
+          for path in sorted(pathlib.Path('.').rglob('*.md')):
+              if '.git' in path.parts:
+                  continue
+              text = path.read_text(encoding='utf-8')
+              for ch, name in bad.items():
+                  if ch in text:
+                      line = text[:text.index(ch)].count('\n') + 1
+                      print(f'{path}:{line}: {name} ({ch!r}), нужен обычный дефис')
+                      found = True
+          sys.exit(1 if found else 0)
+          PY
+
+  deploy:
+    # Манифесты разворачивания это тоже код, и ломаются они молча: чарт с
+    # опечаткой обнаруживается на выкатке, а не на ревью. Проверяется всё,
+    # что можно проверить без кластера.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: docker build
+        run: |
+          docker build \
+            --build-arg VERSION="${GITHUB_REF_NAME}" \
+            --build-arg COMMIT="${GITHUB_SHA::7}" \
+            --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t pathprobe:ci .
+
+      # Образ на scratch собирается даже если бинарь внутри нерабочий.
+      # Единственный способ это заметить -- запустить его.
+      - name: образ запускается
+        run: docker run --rm pathprobe:ci version
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.2
+
+      - name: helm lint и рендер
+        run: |
+          for chart in deploy/helm/*/; do
+            echo "== $chart"
+            helm lint "$chart" --set token.value=ci-placeholder-token
+            helm template ci "$chart" --set token.value=ci-placeholder-token > /dev/null
+          done
+
+      # Чарт агента обязан отказываться ставиться без токена. Если это
+      # перестанет работать, в кластер уедет агент, который не стартует, и
+      # выглядеть это будет как сетевая проблема.
+      - name: чарт требует токен
+        run: |
+          if helm template ci deploy/helm/pathprobe-agent > /dev/null 2>&1; then
+            echo "чарт отрендерился без токена; проверка в secret.yaml сломана"
+            exit 1
+          fi
+
+      - name: ansible syntax-check
+        run: |
+          pip install --quiet ansible-core
+          cd deploy/ansible
+          ansible-playbook --syntax-check site.yml agents.yml probes.yml
+
+      - name: манифесты и дашборд разбираются
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          try:
+              import yaml
+          except ImportError:
+              sys.exit("нужен pyyaml")
+          for f in ['deploy/prometheus/rules.yml',
+                    'deploy/alertmanager/alertmanager.example.yml']:
+              yaml.safe_load(pathlib.Path(f).read_text())
+          json.loads(pathlib.Path('deploy/grafana/dashboard.json').read_text())
+          json.loads(pathlib.Path('deploy/watch.example.json').read_text())
+          print('ok')
+          PY
+
+  lab:
+    # Лаборатории строят настоящую чёрную дыру по MTU и настоящий policer из
+    # правил iptables и проверяют, что проверки их находят. Это единственные
+    # тесты, доказывающие главные находки на реальных потерях пакетов, а не на
+    # фикстуре.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - run: make build
+      - name: MTU blackhole lab
+        run: sudo ./scripts/lab-blackhole.sh
+      - name: Policer lab
+        run: sudo ./scripts/lab-policer.sh

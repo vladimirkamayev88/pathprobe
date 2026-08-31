@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pathprobe-agent.fullname" . }}
+  labels:
+    {{- include "pathprobe-agent.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if and (eq .Values.service.type "LoadBalancer") .Values.service.loadBalancerIP }}
+  loadBalancerIP: {{ .Values.service.loadBalancerIP }}
+  {{- end }}
+  {{- if eq .Values.service.type "LoadBalancer" }}
+  # Иначе агент увидит адрес узла-балансировщика вместо адреса зонда, и
+  # рейт-лимит на исходный IP начнёт считать всех пробящих как одного.
+  externalTrafficPolicy: Local
+  {{- end }}
+  selector:
+    {{- include "pathprobe-agent.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: control
+      port: {{ .Values.agent.listenPort }}
+      targetPort: control
+      protocol: TCP
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.nodePorts.control }}
+      nodePort: {{ .Values.service.nodePorts.control }}
+      {{- end }}
+    # UDP на том же номере. Без него проверка mtu уходит в skipped, а это
+    # ровно та проверка, ради которой чаще всего и ставят агент.
+    - name: control-udp
+      port: {{ .Values.agent.listenPort }}
+      targetPort: control-udp
+      protocol: UDP
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.nodePorts.control }}
+      nodePort: {{ .Values.service.nodePorts.control }}
+      {{- end }}
+    {{- if .Values.agent.tlsListenPort }}
+    - name: reflector
+      port: {{ .Values.agent.tlsListenPort }}
+      targetPort: reflector
+      protocol: TCP
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.nodePorts.tls }}
+      nodePort: {{ .Values.service.nodePorts.tls }}
+      {{- end }}
+    {{- end }}

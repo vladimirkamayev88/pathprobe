@@ -1,0 +1,14 @@
+/bin/
+/dist/
+*.prom
+*.baseline.json
+.DS_Store
+
+# Ansible
+deploy/ansible/*.retry
+deploy/ansible/secrets.yml
+deploy/ansible/inventory.yml
+
+# Helm
+deploy/helm/**/charts/
+deploy/helm/**/*.tgz

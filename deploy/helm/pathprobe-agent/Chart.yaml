@@ -1,0 +1,17 @@
+apiVersion: v2
+name: pathprobe-agent
+description: Отвечающая сторона pathprobe. Принимает зонды и сообщает, что именно дошло.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/vladimirkamayev88/pathprobe
+sources:
+  - https://github.com/vladimirkamayev88/pathprobe
+keywords:
+  - networking
+  - diagnostics
+  - mtu
+  - observability
+maintainers:
+  - name: Vladimir Kamaev
+    url: https://github.com/vladimirkamayev88

@@ -1,0 +1,58 @@
+# УПРАВЛЯЕТСЯ ANSIBLE, роль pathprobe_agent. Правки на узле будут
+# перезаписаны следующим прогоном плейбука.
+#
+# Отвечающая сторона. Ставится на хост, в сторону которого меряем.
+#
+# Порт открывать И на TCP, И на UDP: управляющий канал и MTU-респондер делят
+# один номер, а UDP нужен именно проверке MTU. В облаке это ещё и security
+# group, не только хостовой фаервол.
+
+[Unit]
+Description=pathprobe agent (path-integrity responder)
+Documentation=https://github.com/vladimirkamayev88/pathprobe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Токен передаётся как systemd credential, а не читается по своему пути:
+# DynamicUser не может открыть root-овый файл с правами 0600, а расширять права
+# на файле ради этого значит обессмыслить сам секрет.
+ExecStart={{ pathprobe_bin_path }} agent \
+    --token-file %d/token \
+    --listen :{{ pathprobe_agent_listen_port }} \
+{% if pathprobe_agent_tls_port %}    --tls-listen :{{ pathprobe_agent_tls_port }} \
+{% endif %}    --max-conns {{ pathprobe_agent_max_conns }}
+Restart=always
+RestartSec=5
+
+# Агенту нужен сокет и файл с токеном, больше ничего. Он по замыслу торчит в
+# интернет, поэтому получает минимум, с которым способен работать.
+DynamicUser=yes
+SupplementaryGroups=
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LoadCredential=token:{{ pathprobe_agent_token_file }}
+
+[Install]
+WantedBy=multi-user.target

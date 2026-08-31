@@ -1,0 +1,60 @@
+# Отвечающая сторона. Ставится на хост, В сторону которого меряем.
+#
+#   install -d -m 0750 /etc/pathprobe
+#   pathprobe agent --generate-token > /etc/pathprobe/token
+#   chmod 600 /etc/pathprobe/token
+#   install -m 0644 pathprobe-agent.service /etc/systemd/system/
+#   systemctl enable --now pathprobe-agent
+#
+# Порт открывать И на TCP, И на UDP: управляющий канал и MTU-респондер делят
+# один номер, а UDP нужен именно проверке MTU. В облаке это ещё и security
+# group, не только хостовой фаервол.
+
+[Unit]
+Description=pathprobe agent (path-integrity responder)
+Documentation=https://github.com/vladimirkamayev88/pathprobe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Токен передаётся как systemd credential, а не читается по своему пути:
+# DynamicUser не может открыть root-овый файл с правами 0600, а расширять права
+# на файле ради этого значит обессмыслить сам секрет.
+ExecStart=/usr/local/bin/pathprobe agent \
+    --token-file %d/token \
+    --listen :8471 \
+    --tls-listen :8472
+Restart=always
+RestartSec=5
+
+# Агенту нужен сокет и файл с токеном, больше ничего. Он по замыслу торчит в
+# интернет, поэтому получает минимум, с которым способен работать.
+DynamicUser=yes
+SupplementaryGroups=
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LoadCredential=token:/etc/pathprobe/token
+
+[Install]
+WantedBy=multi-user.target

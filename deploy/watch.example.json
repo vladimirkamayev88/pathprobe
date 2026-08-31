@@ -1,0 +1,36 @@
+{
+  "interval": "5m",
+
+  "defaults": {
+    "token_file": "/etc/pathprobe/token",
+    "checks": "tcp,tls,stability",
+    "window": "30s",
+    "samples": 10
+  },
+
+  "targets": [
+    {
+      "label": "msk-to-nl-direct",
+      "target": "nl-01.example.net:8471",
+      "checks": "tcp,tls,mtu,throughput,stability",
+      "tls_port": 8472,
+      "control_sni": "example.com",
+      "baseline": "/var/lib/pathprobe/msk-to-nl-direct.json"
+    },
+
+    {
+      "label": "msk-to-nl-tunnel",
+      "target": "nl-01.example.net:8471",
+      "checks": "tcp,tls,throughput,stability",
+      "via": "socks5://127.0.0.1:10808",
+      "baseline": "/var/lib/pathprobe/msk-to-nl-tunnel.json"
+    },
+
+    {
+      "label": "msk-to-fra-control",
+      "target": "fra-01.example.net:8471",
+      "checks": "tcp,stability",
+      "baseline": "/var/lib/pathprobe/msk-to-fra-control.json"
+    }
+  ]
+}

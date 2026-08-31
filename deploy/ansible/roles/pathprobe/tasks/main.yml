@@ -1,0 +1,86 @@
+---
+- name: Определить архитектуру для релизного артефакта
+  ansible.builtin.set_fact:
+    pathprobe_arch: "{{ pathprobe_arch_map[ansible_facts['architecture']] | default('') }}"
+  vars:
+    pathprobe_arch_map:
+      x86_64: amd64
+      aarch64: arm64
+
+# Падать здесь, а не через два шага на скачивании файла с пустым именем в URL.
+- name: Проверить, что архитектура поддерживается
+  ansible.builtin.assert:
+    that: pathprobe_arch | length > 0
+    fail_msg: >-
+      Архитектура {{ ansible_facts['architecture'] }} не поддерживается:
+      релизы собираются только под amd64 и arm64.
+
+- name: Создать каталог конфигурации
+  ansible.builtin.file:
+    path: "{{ pathprobe_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Установить бинарь из релиза GitHub
+  when: pathprobe_install_method == 'github'
+  block:
+    - name: Скачать список контрольных сумм
+      ansible.builtin.get_url:
+        url: "{{ pathprobe_release_base }}/{{ pathprobe_version }}/SHA256SUMS"
+        dest: /tmp/pathprobe-SHA256SUMS
+        mode: "0644"
+      changed_when: false
+
+    - name: Прочитать сумму для этой архитектуры
+      ansible.builtin.shell:
+        cmd: "awk '/pathprobe_linux_{{ pathprobe_arch }}$/ {print $1}' /tmp/pathprobe-SHA256SUMS"
+      register: pathprobe_sha
+      changed_when: false
+
+    - name: Проверить, что сумма нашлась
+      ansible.builtin.assert:
+        that: pathprobe_sha.stdout | length == 64
+        fail_msg: >-
+          В SHA256SUMS релиза {{ pathprobe_version }} нет строки для
+          pathprobe_linux_{{ pathprobe_arch }}.
+
+    # get_url сверяет checksum сам и не оставляет файл при несовпадении.
+    # Скачать и проверить потом означает окно, в котором на диске лежит
+    # исполняемый файл неизвестного происхождения.
+    - name: Скачать бинарь и сверить контрольную сумму
+      ansible.builtin.get_url:
+        url: "{{ pathprobe_release_base }}/{{ pathprobe_version }}/pathprobe_linux_{{ pathprobe_arch }}"
+        dest: "{{ pathprobe_bin_path }}"
+        checksum: "sha256:{{ pathprobe_sha.stdout }}"
+        owner: root
+        group: root
+        mode: "0755"
+      notify:
+        - Перезапустить агент pathprobe
+        - Перезапустить наблюдение pathprobe
+
+- name: Скопировать локально собранный бинарь
+  when: pathprobe_install_method == 'local'
+  ansible.builtin.copy:
+    src: "{{ pathprobe_local_binary }}"
+    dest: "{{ pathprobe_bin_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify:
+    - Перезапустить агент pathprobe
+    - Перезапустить наблюдение pathprobe
+
+# Приёмка: установленный файл должен запускаться на этом узле. Проверка ловит
+# случай, когда артефакт скачался не под ту архитектуру или обрезался.
+- name: Проверить, что бинарь запускается
+  ansible.builtin.command:
+    cmd: "{{ pathprobe_bin_path }} version"
+  register: pathprobe_version_out
+  changed_when: false
+
+- name: Показать установленную версию
+  ansible.builtin.debug:
+    var: pathprobe_version_out.stdout

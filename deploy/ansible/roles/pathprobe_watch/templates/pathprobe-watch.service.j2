@@ -1,0 +1,45 @@
+# УПРАВЛЯЕТСЯ ANSIBLE, роль pathprobe_watch. Правки на узле будут
+# перезаписаны следующим прогоном плейбука.
+#
+# Пробящая сторона: гоняет проверки по расписанию и экспортирует метрики в
+# textfile-коллектор node_exporter.
+
+[Unit]
+Description=pathprobe path monitoring
+Documentation=https://github.com/vladimirkamayev88/pathprobe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart={{ pathprobe_bin_path }} watch \
+    --config {{ pathprobe_conf_dir }}/watch.json \
+    --prom-textfile {{ pathprobe_watch_textfile_dir }}/pathprobe.prom
+Restart=always
+RestartSec=30
+
+User={{ pathprobe_watch_user }}
+Group={{ pathprobe_watch_user }}
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+# Сюда пишутся baseline, в textfile-каталог пишется каждый раунд.
+ReadWritePaths={{ pathprobe_watch_state_dir }} {{ pathprobe_watch_textfile_dir }}
+# Повышенные привилегии не нужны: проверка MTU работает через опции сокетов,
+# а не через raw-сокеты.
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

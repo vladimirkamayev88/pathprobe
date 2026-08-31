@@ -1,0 +1,38 @@
+Агент {{ include "pathprobe-agent.fullname" . }} установлен в неймспейс {{ .Release.Namespace }}.
+
+Проверить, что он слушает:
+
+  kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }}
+
+Померить путь до него из-за пределов кластера:
+
+  pathprobe run --target <адрес>:{{ .Values.agent.listenPort }} \
+      --token-file /etc/pathprobe/token \
+{{- if .Values.agent.tlsListenPort }}
+      --tls-port {{ .Values.agent.tlsListenPort }} \
+{{- end }}
+      --control-sni example.com
+
+{{ if eq .Values.service.type "ClusterIP" }}
+Сервис создан как ClusterIP, то есть снаружи кластера агент недоступен. Для
+разового прогона с ноутбука:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "pathprobe-agent.fullname" . }} {{ .Values.agent.listenPort }}:{{ .Values.agent.listenPort }}
+
+Учесть: port-forward это TCP-туннель. Проверки mtu и throughput через него
+измеряют туннель, а не путь. Для них нужен NodePort или LoadBalancer.
+{{- else }}
+ПРОВЕРИТЬ ПЕРЕД ИЗМЕРЕНИЕМ: порт {{ .Values.agent.listenPort }} должен быть открыт И на TCP, И на UDP,
+причём не только в NetworkPolicy, но и в security group облака. Если UDP
+закрыт, проверка mtu уйдёт в skipped и это будет выглядеть как отсутствие
+проблемы, а не как отсутствие измерения.
+{{- end }}
+
+{{- if not .Values.networkPolicy.ingressFrom }}
+
+NetworkPolicy создана без ограничения источников: принимается трафик откуда
+угодно. Агент к этому готов (без токена он не отвечает вообще), но если
+адреса зондов известны заранее, лучше их перечислить:
+
+  networkPolicy.ingressFrom[0].ipBlock.cidr=198.51.100.0/24
+{{- end }}

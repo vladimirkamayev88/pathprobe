@@ -1,0 +1,18 @@
+---
+# Версия, которую ставим. Совпадает с тегом релиза на GitHub.
+pathprobe_version: "v0.1.0"
+
+# Откуда брать бинарь.
+#   github  берёт релизный артефакт с github.com и сверяет SHA256SUMS оттуда же
+#   local   копирует уже собранный файл с управляющей машины (make dist)
+pathprobe_install_method: github
+
+pathprobe_bin_path: /usr/local/bin/pathprobe
+pathprobe_conf_dir: /etc/pathprobe
+
+# Для install_method=local: путь на управляющей машине.
+pathprobe_local_binary: "dist/pathprobe_linux_amd64"
+
+# Для install_method=github. Архитектура определяется по факту, а не задаётся
+# руками: в парке из 15 узлов рано или поздно попадётся arm64.
+pathprobe_release_base: "https://github.com/vladimirkamayev88/pathprobe/releases/download"

@@ -1,0 +1,125 @@
+{{- $root := . -}}
+{{- range .Values.targets }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-%s" (include "pathprobe-runner.fullname" $root) .name | trunc 52 | trimSuffix "-" }}
+  labels:
+    {{- include "pathprobe-runner.labels" $root | nindent 4 }}
+    pathprobe.io/target: {{ .name | quote }}
+spec:
+  schedule: {{ .schedule | default $root.Values.schedule | quote }}
+  {{- with $root.Values.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  # Forbid, а не Allow: два прогона throughput с одного узла в одну минуту
+  # делят канал между собой и оба фиксируют потолок, которого на пути нет.
+  concurrencyPolicy: {{ $root.Values.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ $root.Values.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $root.Values.failedJobsHistoryLimit }}
+  startingDeadlineSeconds: {{ $root.Values.startingDeadlineSeconds }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "pathprobe-runner.labels" $root | nindent 8 }}
+        pathprobe.io/target: {{ .name | quote }}
+    spec:
+      # Ноль повторов намеренно. Код возврата это вердикт о пути, а не сбой
+      # процесса: перезапуск после impaired даст второй такой же impaired и
+      # ещё один прогон трафика по уже больному каналу.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $root.Values.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "pathprobe-runner.selectorLabels" $root | nindent 12 }}
+            pathprobe.io/target: {{ .name | quote }}
+            {{- with $root.Values.podLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $root.Values.podAnnotations }}
+          annotations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        spec:
+          restartPolicy: Never
+          {{- with $root.Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          serviceAccountName: {{ include "pathprobe-runner.serviceAccountName" $root }}
+          automountServiceAccountToken: {{ $root.Values.serviceAccount.automountToken }}
+          hostNetwork: {{ $root.Values.hostNetwork }}
+          {{- if $root.Values.dnsPolicy }}
+          dnsPolicy: {{ $root.Values.dnsPolicy }}
+          {{- else if $root.Values.hostNetwork }}
+          dnsPolicy: ClusterFirstWithHostNet
+          {{- end }}
+          securityContext:
+            {{- toYaml $root.Values.podSecurityContext | nindent 12 }}
+          containers:
+            - name: run
+              image: "{{ $root.Values.image.repository }}:{{ $root.Values.image.tag | default $root.Chart.AppVersion }}"
+              imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+              args:
+                - run
+                - --target={{ .target }}
+                - --label={{ .name }}
+                - --check={{ .checks | default "tcp,tls,stability" }}
+                - --format={{ $root.Values.output.format }}
+                {{- if .tlsPort }}
+                - --tls-port={{ .tlsPort }}
+                {{- end }}
+                {{- if .controlSNI }}
+                - --control-sni={{ .controlSNI }}
+                {{- end }}
+                {{- if .sni }}
+                - --sni={{ join "," .sni }}
+                {{- end }}
+                {{- if .window }}
+                - --window={{ .window }}
+                {{- end }}
+                {{- if .samples }}
+                - --samples={{ .samples }}
+                {{- end }}
+                {{- if .via }}
+                - --via={{ .via }}
+                {{- end }}
+                {{- if $root.Values.failOnSeverity }}
+                # Ниже этого порога прогон печатает вердикт, но завершается
+                # нулём: Job остаётся успешным, а находка живёт в логе.
+                - --fail-on={{ $root.Values.failOnSeverity }}
+                {{- else }}
+                - --exit-zero
+                {{- end }}
+                {{- with .extraArgs }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              env:
+                - name: PATHPROBE_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ include "pathprobe-runner.secretName" $root }}
+                      key: {{ $root.Values.token.key }}
+                # Цвет в логе Kubernetes это escape-последовательности в
+                # Loki, а не подсветка.
+                - name: NO_COLOR
+                  value: "1"
+              resources:
+                {{- toYaml $root.Values.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml $root.Values.securityContext | nindent 16 }}
+          {{- with $root.Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $root.Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $root.Values.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

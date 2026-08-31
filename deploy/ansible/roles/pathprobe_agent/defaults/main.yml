@@ -1,0 +1,13 @@
+---
+pathprobe_agent_listen_port: 8471
+pathprobe_agent_tls_port: 8472
+pathprobe_agent_max_conns: 64
+
+# Пусто означает "сгенерировать на узле при первом прогоне". Уникальный токен
+# на узел это дефолт по умыслу: один общий токен на парк превращает компромисс
+# любого узла в компромисс всех остальных.
+#
+# Задать явно (например, из ansible-vault) имеет смысл, когда токен уже лежит
+# в чужой системе управления секретами.
+pathprobe_agent_token: ""
+pathprobe_agent_token_file: "{{ pathprobe_conf_dir }}/token"

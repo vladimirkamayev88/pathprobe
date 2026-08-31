@@ -1,0 +1,7 @@
+---
+- name: Перезапустить агент pathprobe
+  ansible.builtin.systemd:
+    name: pathprobe-agent
+    state: restarted
+    daemon_reload: true
+  listen: Перезапустить агент pathprobe

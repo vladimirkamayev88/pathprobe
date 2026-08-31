@@ -1,0 +1,46 @@
+# Пробящая сторона: гоняет проверки по расписанию и экспортирует метрики в
+# textfile-коллектор node_exporter.
+#
+#   install -d -m 0750 /etc/pathprobe /var/lib/pathprobe
+#   cp watch.example.json /etc/pathprobe/watch.json
+#   systemctl enable --now pathprobe-watch
+
+[Unit]
+Description=pathprobe path monitoring
+Documentation=https://github.com/vladimirkamayev88/pathprobe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pathprobe watch \
+    --config /etc/pathprobe/watch.json \
+    --prom-textfile /var/lib/node_exporter/textfile/pathprobe.prom
+Restart=always
+RestartSec=30
+
+User=pathprobe
+Group=pathprobe
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+# Сюда пишутся baseline, в textfile-каталог пишется каждый раунд.
+ReadWritePaths=/var/lib/pathprobe /var/lib/node_exporter/textfile
+# Повышенные привилегии не нужны: проверка MTU работает через опции сокетов,
+# а не через raw-сокеты.
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

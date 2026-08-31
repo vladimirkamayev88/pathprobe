@@ -1,0 +1,110 @@
+# Правила алертов Prometheus для pathprobe.
+#
+# Алертить по вердикту, графики строить по измерению. Коды стабильны, поэтому
+# правило, написанное на код, продолжает значить то же самое от релиза к релизу.
+
+groups:
+  - name: pathprobe
+    rules:
+      - alert: PathBlocked
+        expr: pathprobe_run_severity >= 3
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.label }}: маршрут непригоден с {{ $labels.probe }}"
+          description: >-
+            Все проверенные транспорты на этом маршруте отказали. Посмотреть
+            severity по отдельным проверкам, чтобы понять, где именно обрывается:
+            на TCP, на хендшейке или на размере пакета.
+
+      - alert: PathMTUBlackhole
+        expr: pathprobe_check_severity{check="mtu", code="PP-3101"} > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.label }}: крупные пакеты пропадают молча"
+          description: >-
+            Пакеты больше измеренного path MTU выбрасываются без ICMP, поэтому
+            ядро не адаптируется. Соединения устанавливаются и виснут на первом
+            полноразмерном сегменте. См. docs/RUNBOOKS.md, раздел 1.
+
+      - alert: PathRateLimited
+        expr: pathprobe_check_severity{check="throughput"} >= 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.label }}: транспорт режут по скорости"
+          description: >-
+            Осевшая скорость заметно ниже пика, который этот же маршрут показал
+            минутой раньше. Код PP-4102 означает очередь (shaped), PP-4101
+            означает дроп (policed). См. docs/RUNBOOKS.md, раздел 2.
+
+      - alert: PathDriftFromBaseline
+        expr: pathprobe_check_severity{check="baseline", code="PP-6101"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.label }}: уход от записанного baseline"
+          description: >-
+            Одна или несколько метрик вышли за допуск. Срабатывает до того, как
+            что-то сломается. Это повод посмотреть, а не инцидент.
+
+      # Неоценённый маршрут это не здоровый маршрут. Срабатывает, когда проверка
+      # вообще не смогла выполниться: это другая проблема, чем плохой путь, и
+      # реакция на неё другая.
+      - alert: PathNotAssessed
+        expr: pathprobe_run_severity == 4
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.label }}: pathprobe не смог измерить маршрут"
+          description: >-
+            Проверка не выполнилась: недоступен агент, не совпал токен или упёрлись
+            в локальный лимит. Состояние пути неизвестно, а не хорошо.
+
+      - alert: PathProbeStale
+        expr: time() - pathprobe_run_timestamp_seconds > 1800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.label }}: результаты pathprobe устарели"
+          description: >-
+            Свежий раунд не записан. Проверить юнит pathprobe-watch на
+            {{ $labels.probe }}.
+
+  # Прогон из Kubernetes. Раннер живёт CronJob-ом, вердикт уезжает в код
+  # возврата, код возврата в статус Job. Отдельного экспортера для этого не
+  # нужно: kube-state-metrics уже считает упавшие джобы.
+  - name: pathprobe-kubernetes
+    rules:
+      - alert: PathProbeJobFailed
+        expr: |
+          kube_job_status_failed{job_name=~"pathprobe-runner.*"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job_name }}: прогон завершился ненулевым кодом"
+          description: >-
+            Вердикт достиг порога failOnSeverity. Это диагноз пути, а не сбой
+            раннера: смотреть надо логи джоба, а не перезапускать его.
+            kubectl logs -n {{ $labels.namespace }} -l pathprobe.io/target=...
+
+      - alert: PathProbeJobNotScheduled
+        expr: |
+          time() - kube_cronjob_status_last_schedule_time{cronjob=~"pathprobe-runner.*"} > 3600
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.cronjob }}: раннер не запускался больше часа"
+          description: >-
+            CronJob не отработал по расписанию: приостановлен, упёрся в
+            startingDeadlineSeconds или предыдущий джоб всё ещё висит при
+            concurrencyPolicy Forbid. Маршрут в это время не измеряется.

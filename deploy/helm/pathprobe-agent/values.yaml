@@ -1,0 +1,102 @@
+image:
+  repository: ghcr.io/vladimirkamayev88/pathprobe
+  tag: ""          # пусто означает .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Одна реплика намеренно. Агент это точка отсчёта: измерение имеет смысл, только
+# если каждый зонд приходит в один и тот же процесс на одном и том же узле.
+# Балансировщик перед двумя репликами превратит MTU и throughput в среднее по
+# двум разным путям, то есть в число, за которым нет ни одного реального
+# маршрута.
+replicaCount: 1
+
+agent:
+  # Управляющий канал и UDP-респондер делят номер порта.
+  listenPort: 8471
+  # TLS-рефлектор. 0 выключает его: проверка tls тогда репортит себя как
+  # skipped, а не выдумывает результат.
+  tlsListenPort: 8472
+  maxConns: 64
+  extraArgs: []
+
+token:
+  # Сгенерировать: pathprobe agent --generate-token
+  # Оставить пустым, если секрет создаётся снаружи (External Secrets, SOPS,
+  # Sealed Secrets) и подставляется через existingSecret.
+  value: ""
+  existingSecret: ""
+  key: token
+
+service:
+  # ClusterIP по умолчанию: снаружи кластера агент нужен не всегда, а
+  # публиковать порт по умолчанию значит навязать это решение.
+  #
+  # Для измерения из-за пределов кластера нужен LoadBalancer или NodePort.
+  # Учесть при этом: сервис публикует и TCP, и UDP на одном номере, а
+  # одновременная поддержка двух протоколов на одном облачном LB появилась
+  # только в Kubernetes 1.26 (MixedProtocolLBService). На более старых
+  # кластерах и на части провайдеров придётся выносить UDP в отдельный сервис,
+  # иначе проверка MTU молча уйдёт в skipped.
+  type: ClusterIP
+  annotations: {}
+  loadBalancerIP: ""
+  nodePorts:
+    control: null
+    tls: null
+
+# Агент по замыслу принимает трафик снаружи, поэтому NetworkPolicy тут не
+# косметика. Пустой список ingressFrom означает "разрешить отовсюду": политика
+# при этом всё равно создаётся, чтобы правило было видно в манифестах, а не
+# существовало по умолчанию из-за отсутствия политик в неймспейсе.
+networkPolicy:
+  enabled: true
+  ingressFrom: []
+  # - ipBlock:
+  #     cidr: 198.51.100.0/24
+  # - namespaceSelector:
+  #     matchLabels:
+  #       kubernetes.io/metadata.name: monitoring
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    # CPU-лимита нет намеренно. Троттлинг на измерительном процессе
+    # превращается в задержку, которую он же и запишет как деградацию пути.
+    memory: 128Mi
+
+# Повышенные привилегии не нужны: проверка MTU работает через опции сокетов,
+# а не через raw-сокеты, поэтому CAP_NET_RAW не запрашивается.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  # Агент не обращается к API-серверу. Токен сервис-аккаунта ему не нужен и не
+  # монтируется.
+  automountToken: false
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+terminationGracePeriodSeconds: 15

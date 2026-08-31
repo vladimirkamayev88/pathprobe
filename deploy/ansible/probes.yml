@@ -1,0 +1,14 @@
+---
+# Раскатка пробящей стороны.
+#
+#   ansible-playbook -i inventory.example.yml probes.yml \
+#       -e @secrets.yml --ask-vault-pass
+#
+# Токен раннера должен совпадать с токеном агента на той стороне. Держать его
+# в ansible-vault: в открытом инвентаре он приравнивается к паролю.
+
+- name: Установить наблюдение pathprobe
+  hosts: pathprobe_probes
+  become: true
+  roles:
+    - pathprobe_watch

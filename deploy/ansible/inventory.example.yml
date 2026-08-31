@@ -1,0 +1,34 @@
+---
+# Пример инвентаря. Агенты стоят там, куда меряем; раннеры там, откуда меряем.
+# Узел может быть и тем, и другим одновременно.
+
+all:
+  vars:
+    ansible_user: root
+    pathprobe_version: "v0.1.0"
+
+  children:
+    pathprobe_agents:
+      hosts:
+        nl-01.example.net:
+        fra-01.example.net:
+        ams-01.example.net:
+
+    pathprobe_probes:
+      hosts:
+        msk-edge-01.example.net:
+          pathprobe_watch_targets:
+            - label: msk-to-nl-direct
+              target: nl-01.example.net:8471
+              checks: "tcp,tls,mtu,throughput,stability"
+              tls_port: 8472
+              control_sni: example.com
+              baseline: /var/lib/pathprobe/msk-to-nl-direct.json
+
+            # Контрольный маршрут внутри региона. Без него нельзя отличить
+            # проблему конкретного пути от проблемы самого узла-раннера:
+            # деградация на обоих сразу означает, что дело в узле.
+            - label: msk-to-fra-control
+              target: fra-01.example.net:8471
+              checks: "tcp,stability"
+              baseline: /var/lib/pathprobe/msk-to-fra-control.json

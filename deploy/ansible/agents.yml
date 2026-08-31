@@ -1,0 +1,16 @@
+---
+# Раскатка отвечающей стороны.
+#
+#   ansible-playbook -i inventory.example.yml agents.yml
+#
+# Токен по умолчанию генерируется на каждом узле свой и остаётся на узле.
+# Забрать его для настройки раннера:
+#
+#   ansible -i inventory.example.yml pathprobe_agents -m slurp \
+#       -a 'src=/etc/pathprobe/token'
+
+- name: Установить агенты pathprobe
+  hosts: pathprobe_agents
+  become: true
+  roles:
+    - pathprobe_agent

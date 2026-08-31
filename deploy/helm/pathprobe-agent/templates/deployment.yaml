@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pathprobe-agent.fullname" . }}
+  labels:
+    {{- include "pathprobe-agent.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # Recreate, а не RollingUpdate: две реплики одновременно означают, что часть
+  # зондов уедет в новый под, часть в старый, и один прогон окажется
+  # измерением двух разных путей.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "pathprobe-agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pathprobe-agent.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # Ротация секрета должна перезапускать под. Без этой аннотации новый
+        # токен ляжет в Secret, а процесс продолжит работать со старым, и
+        # зонды начнут получать тишину вместо ответа.
+        checksum/token: {{ printf "%s-%s" (.Values.token.value | default "") (.Values.token.existingSecret | default "") | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "pathprobe-agent.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountToken }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - agent
+            - --listen=:{{ .Values.agent.listenPort }}
+            {{- if .Values.agent.tlsListenPort }}
+            - --tls-listen=:{{ .Values.agent.tlsListenPort }}
+            {{- end }}
+            - --max-conns={{ .Values.agent.maxConns }}
+            {{- with .Values.agent.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            # Токен приходит переменной окружения, а не аргументом: командная
+            # строка процесса читается из /proc кем угодно на узле, а список
+            # аргументов пода виден любому, у кого есть get pods.
+            - name: PATHPROBE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "pathprobe-agent.secretName" . }}
+                  key: {{ .Values.token.key }}
+          ports:
+            - name: control
+              containerPort: {{ .Values.agent.listenPort }}
+              protocol: TCP
+            - name: control-udp
+              containerPort: {{ .Values.agent.listenPort }}
+              protocol: UDP
+            {{- if .Values.agent.tlsListenPort }}
+            - name: reflector
+              containerPort: {{ .Values.agent.tlsListenPort }}
+              protocol: TCP
+            {{- end }}
+          # Проба по TCP, а не HTTP: агент не поднимает HTTP и не должен, а
+          # неаутентифицированной датаграмме он по замыслу не отвечает вообще,
+          # поэтому проверить его прикладным запросом без токена нельзя.
+          # Открывшийся порт это ровно то, что здесь можно узнать честно.
+          readinessProbe:
+            tcpSocket:
+              port: control
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: control
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

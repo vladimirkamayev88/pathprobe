@@ -1,0 +1,66 @@
+---
+- name: Записать заданный токен
+  when: pathprobe_agent_token | length > 0
+  ansible.builtin.copy:
+    content: "{{ pathprobe_agent_token }}\n"
+    dest: "{{ pathprobe_agent_token_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Перезапустить агент pathprobe
+
+# creates: делает шаг идемпотентным без изобретения проверки. Перегенерация
+# токена на повторном прогоне плейбука разорвала бы связь со всеми уже
+# настроенными раннерами.
+- name: Сгенерировать токен на узле, если своего нет
+  when: pathprobe_agent_token | length == 0
+  ansible.builtin.shell:
+    cmd: "{{ pathprobe_bin_path }} agent --generate-token > {{ pathprobe_agent_token_file }}"
+    creates: "{{ pathprobe_agent_token_file }}"
+  no_log: true
+  notify: Перезапустить агент pathprobe
+
+- name: Закрыть права на файл с токеном
+  ansible.builtin.file:
+    path: "{{ pathprobe_agent_token_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Установить юнит агента
+  ansible.builtin.template:
+    src: pathprobe-agent.service.j2
+    dest: /etc/systemd/system/pathprobe-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Перезапустить агент pathprobe
+
+- name: Включить и запустить агент
+  ansible.builtin.systemd:
+    name: pathprobe-agent
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# Приёмка по чек-листу: юнит запустился и порт слушается. Без этого плейбук
+# отчитается зелёным на узле, где агент упал через секунду после старта.
+- name: Проверить, что порт агента открыт
+  ansible.builtin.wait_for:
+    port: "{{ pathprobe_agent_listen_port }}"
+    host: 127.0.0.1
+    timeout: 15
+
+# Открытие портов не автоматизируется намеренно. Фаервол на узлах бывает
+# nftables, iptables, ufw или firewalld, а в облаке решает security group,
+# до которой этот плейбук не дотягивается вообще. Тихо угадать здесь хуже,
+# чем напомнить: закрытый UDP выглядит не как ошибка, а как отсутствие
+# проблемы, потому что проверка mtu уходит в skipped.
+- name: Напомнить про порты
+  ansible.builtin.debug:
+    msg: >-
+      Порт {{ pathprobe_agent_listen_port }} должен быть открыт И на TCP, И на UDP
+      (хостовой фаервол плюс security group облака).
+      TLS-рефлектор слушает {{ pathprobe_agent_tls_port }}/tcp.
+      Если UDP закрыт, проверка mtu молча уйдёт в skipped.
